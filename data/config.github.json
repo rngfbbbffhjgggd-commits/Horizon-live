@@ -43,12 +43,6 @@
         "base_url": "https://api.kilo.ai/api/gateway",
         "api_key_env": "KILO_API_KEY",
         "allow_missing_key": true
-      },
-      {
-        "provider": "openai",
-        "model": "glm-4-flash",
-        "base_url": "https://open.bigmodel.cn/api/paas/v4",
-        "api_key_env": "ZHIPU_API_KEY"
       }
     ]
   },
@@ -73,7 +67,7 @@
       "min_score": 80
     },
     "reddit": {
-      "enabled": true,
+      "enabled": false,
       "subreddits": [
         {
           "subreddit": "worldnews",
@@ -159,8 +153,8 @@
       },
       {
         "name": "日经中文网",
-        "url": "https://news.google.com/rss/search?q=site:cn.nikkei.com&hl=zh-CN&gl=CN&ceid=CN:zh-Hans",
-        "enabled": true,
+        "url": "https://cn.nikkei.com/rss.html",
+        "enabled": false,
         "category": "finance"
       },
       {
@@ -171,7 +165,7 @@
       },
       {
         "name": "界面新闻",
-        "url": "https://feedx.net/rss/jiemian.xml",
+        "url": "https://a.jiemian.com/index.php?m=article&a=rss",
         "enabled": true,
         "category": "finance"
       },

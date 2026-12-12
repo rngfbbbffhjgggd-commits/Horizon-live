@@ -1,6 +1,7 @@
 """Content analysis using AI."""
 
 import asyncio
+import time
 import json
 import os
 from typing import List, Optional
@@ -118,8 +119,20 @@ class ContentAnalyzer:
         return max(throttle_sec, 0.0)
 
     def _get_concurrency(self) -> int:
-        """Return the configured analysis concurrency, clamped to 1 or above."""
+        """Return the configured analysis concurrency, clamped to 1 or above.
+
+        2026-12-10: ChainedAIClient (the GitHub Actions setup) keeps its links in
+        ``configs`` and exposes no ``config`` of its own, so the previous lookup
+        silently fell back to 1 and every item was analyzed strictly one at a
+        time. Measured that day: 24 items in 25 minutes, each starting exactly
+        when the previous finished. With a 60s-per-item model that is 300
+        minutes for 300 items -- always dead at the 240-minute job cap.
+        """
         config = getattr(self.client, "config", None)
+        if config is None:
+            configs = getattr(self.client, "configs", None)
+            if configs:
+                config = configs[0]
         concurrency = getattr(config, "analysis_concurrency", 1)
         return max(concurrency, 1)
 
@@ -237,7 +250,18 @@ class ContentAnalyzer:
 
         async def _process(group: List[ContentItem], index: int, progress_task):
             async with semaphore:
+                started = time.monotonic()
                 await self._analyze_group(group)
+                elapsed = time.monotonic() - started
+                # 2026-12-10: per-item timing. Without it a run that is cancelled
+                # at the job cap leaves no evidence of how many items finished or
+                # how long each one took, which is exactly the blindness that let
+                # this stall hide for four days.
+                print(
+                    f"  analyzed [{index + 1}/{len(groups)}] in {elapsed:.1f}s "
+                    f"({len(group)} item(s))",
+                    flush=True,
+                )
                 if throttle_sec > 0 and index < len(groups) - 1:
                     await asyncio.sleep(throttle_sec)
             progress.advance(progress_task, advance=len(group))
@@ -354,8 +378,13 @@ class ContentAnalyzer:
             return None
         return None
 
+    # 2026-12-09: 3 attempts + backoff turned one hung free-model call into
+    # ~168s. Measured that day: the gateway intermittently drops TCP connects
+    # (42s each), so retrying the same dead item starves every other item and
+    # the whole run dies at the 240-minute cap. One attempt, then skip: the
+    # item scores 0 and the run keeps its throughput.
     @retry(
-        stop=stop_after_attempt(3),
+        stop=stop_after_attempt(1),
         wait=wait_exponential(min=2, max=10)
     )
     async def _analyze_item(self, item: ContentItem) -> None:
