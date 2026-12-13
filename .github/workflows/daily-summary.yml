@@ -32,6 +32,10 @@ on:
         description: "Only test SMTP connection, skip digest"
         type: boolean
         default: false
+      force:
+        description: "Regenerate today's digest even if it already exists"
+        type: boolean
+        default: false
 
 jobs:
   daily-summary:
@@ -52,11 +56,14 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v6
 
-      # Guard for the fallback slot (2026-10-15). Only the schedule trigger is
-      # gated: a manual dispatch must still be able to regenerate today on
-      # demand, even when the post already exists.
+      # 2026-12-13: every trigger now honours this guard, not just the
+      # schedule one. cron-job.org and the local six-slot script dispatch
+      # hourly, and a dispatch used to bypass the check -- so each of them
+      # re-ran a full 260-item digest and redeployed over a good report, two
+      # of them at once on 2026-12-12 (both failed on quota contention).
+      # A manual regeneration sets the `force` input instead.
       - name: Skip when today's digest already exists
-        if: ${{ github.event_name == 'schedule' }}
+        if: ${{ github.event.inputs.force != 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SELF_RUN_ID: ${{ github.run_id }}
