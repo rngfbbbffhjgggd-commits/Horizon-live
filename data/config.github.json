@@ -38,11 +38,10 @@
         "allow_missing_key": true
       },
       {
-        "provider": "openai",
-        "model": "dots-studio/dots-3-note-preview:free",
-        "base_url": "https://api.kilo.ai/api/gateway",
-        "api_key_env": "KILO_API_KEY",
-        "allow_missing_key": true
+        "provider": "deepseek",
+        "model": "deepseek-flash",
+        "base_url": "https://api.deepseek.com",
+        "api_key_env": "DEEPSEEK_API_KEY"
       }
     ]
   },
