@@ -172,6 +172,22 @@ _DIGEST_ENRICH_BUFFER = 3
 # and the fallback slot can still generate the day.
 _EMPTY_EDITION_MIN_POOL = 100
 
+# 2026-12-20: a whole analysis pass can fail without raising -- _analyze_one
+# turns each failed call into score 0 with ai_reason "Analysis failed". That
+# day the free link returned empty/502/timeout and the deepseek fallback
+# returned 400 DEGRADED function cannot be invoked: 247 of 260 items died,
+# exactly one item passed the 6.0 threshold, and the run published a one-item
+# edition. Because that post then existed, every later hourly trigger skipped
+# the day. Above this failure share the pass has collapsed (a model outage,
+# not a quiet news day): fail the run without writing a post so the next
+# hourly trigger still has a chance to produce the edition.
+_ANALYSIS_COLLAPSE_RATIO = 0.20
+_ANALYSIS_FAILURE_REASONS = frozenset({
+    "Analysis failed",
+    "Analysis response parse failed",
+    "Analysis object failed schema validation",
+})
+
 
 def cap_analysis_items(items, raw_value):
     """Trim the AI-analysis pool to HORIZON_MAX_ANALYSIS_ITEMS.
@@ -207,6 +223,34 @@ def empty_edition_error(important_items, analyzed_count, threshold,
         "editor (threshold %s). That is a scoring/parsing failure, not a quiet "
         "news day." % (analyzed_count, threshold)
     )
+
+def analysis_collapse_error(analyzed_items,
+                            min_pool=_EMPTY_EDITION_MIN_POOL,
+                            ratio=_ANALYSIS_COLLAPSE_RATIO):
+    """Return a message when most of a real analysis pool failed.
+
+    Unlike empty_edition_error (zero survivors only), this catches the
+    deceptively non-empty collapse: 2026-12-20 had 247/260 analysis calls fail
+    and still published a one-item edition. A failed item carries ai_score 0
+    and one of _ANALYSIS_FAILURE_REASONS, so it can never reach the digest --
+    it is not a low-scoring story.
+    """
+    total = len(analyzed_items)
+    if total < min_pool:
+        return None
+    failed = sum(
+        1 for it in analyzed_items
+        if (getattr(it, "ai_reason", None) or "") in _ANALYSIS_FAILURE_REASONS
+    )
+    if not failed or failed / total < ratio:
+        return None
+    return (
+        "Refusing to publish a collapsed digest: %d of %d analysed items failed "
+        "analysis (%.0f%% >= %.0f%%). That is a model outage, not a quiet news "
+        "day; no post written, the next hourly trigger may retry."
+        % (failed, total, 100.0 * failed / total, ratio * 100.0)
+    )
+
 
 # Sources whose per-item fate is printed at the end of a run (2026-10-11).
 # BBC中文: fetched every day, never caught by the rule-based filters (0 of 20 of
@@ -471,6 +515,14 @@ class HorizonOrchestrator:
             # 4. Analyze with AI
             analyzed_items = await self._analyze_content(prefiltered_items)
             self.console.print(f"🤖 Analyzed {len(analyzed_items)} items with AI\n")
+
+            # 2026-12-20: refuse to publish a collapsed analysis pass (see
+            # _ANALYSIS_COLLAPSE_RATIO). Raise here, before anything is saved,
+            # so no post is written and a later hourly trigger can retry.
+            collapse_err = analysis_collapse_error(analyzed_items)
+            if collapse_err:
+                self.console.print(f"[bold red]❌ {collapse_err}[/bold red]\n")
+                raise RuntimeError(collapse_err)
 
             # 5. Filter, deduplicate, and balance the digest
             filtering_result = await self.filter_items(
