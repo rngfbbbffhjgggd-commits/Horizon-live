@@ -160,6 +160,9 @@ class AILinkConfig(BaseModel):
     # pass on that link so it does not eat the answer's token budget.
     max_concurrency: Optional[int] = None
     disable_thinking: Optional[bool] = None
+    # 2026-12-21: opt in to a model's thinking mode when the API does not
+    # enable it by default (DeepSeek-V4.1-Flash on the AMD gateway).
+    enable_thinking: Optional[bool] = None
 
 
 class AIConfig(BaseModel):
@@ -187,6 +190,8 @@ class AIConfig(BaseModel):
     # entries appear. Set true for providers that accept
     # `thinking: {"type": "disabled"}` on the wire.
     disable_thinking: bool = False
+    # Sends thinking: {"type": "enabled"} (AMD DeepSeek-V4.1-Flash needs it).
+    enable_thinking: bool = False
     throttle_sec: float = 0.0
     analysis_concurrency: int = 1
     enrichment_concurrency: int = 1
