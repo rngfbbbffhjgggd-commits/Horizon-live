@@ -1,0 +1,46 @@
+name: probe-quality-e2e
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.26"
+      - name: install deps
+        run: uv sync
+      - name: quality-ranked chain end-to-end
+        env:
+          AMD_API_KEY: ${{ secrets.AMD_API_KEY }}
+          MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY }}
+          ARK_API_KEY: ${{ secrets.ARK_API_KEY }}
+          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          uv run python - <<'PY'
+          import asyncio, json
+          from src.models import AIConfig
+          from src.ai.client import create_ai_client
+
+          d = json.load(open("data/config.github.json", encoding="utf-8"))
+          cfg = AIConfig(**d["ai"])
+          print("chain:", [c.model for c in cfg.chain])
+          print("enable_thinking flags:", [c.enable_thinking for c in cfg.chain])
+
+          cl = create_ai_client(cfg)
+          print("client configs:", [c.model for c in cl.configs])
+          print("first link thinking:", cl.configs[0].enable_thinking, "disable:", cl.configs[0].disable_thinking)
+
+          async def main():
+              out = await cl.complete(system="You reply with JSON only.",
+                                      user='Return exactly {"ok":true}.')
+              print("CHAIN RESULT:", out[:300])
+
+          asyncio.run(main())
+          PY
