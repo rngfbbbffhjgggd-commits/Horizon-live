@@ -38,6 +38,21 @@
         "allow_missing_key": true
       },
       {
+        "provider": "openai",
+        "model": "glm-4.7-flash",
+        "base_url": "https://open.bigmodel.cn/api/paas/v4",
+        "api_key_env": "ZHIPU_API_KEY",
+        "disable_thinking": true,
+        "max_concurrency": 1
+      },
+      {
+        "provider": "openai",
+        "model": "nvidia/nemotron-3.5-super-vl:free",
+        "base_url": "https://api.kilo.ai/api/gateway",
+        "api_key_env": "KILO_ANON_KEY",
+        "allow_missing_key": true
+      },
+      {
         "provider": "deepseek",
         "model": "deepseek-flash",
         "base_url": "https://api.deepseek.com",
