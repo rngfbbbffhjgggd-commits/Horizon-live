@@ -374,6 +374,10 @@ class OpenAIClient(AIClient):
         # instead of binding it against the method signature.
         if getattr(self.config, "disable_thinking", False):
             request_kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+        elif getattr(self.config, "enable_thinking", False):
+            # 2026-12-21: the AMD gateway leaves DeepSeek-V4.1-Flash thinking
+            # off by default; this is the AA "max" configuration.
+            request_kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
         if self.provider not in self._NO_RESPONSE_FORMAT:
             request_kwargs["response_format"] = {"type": "json_object"}
         return await self.client.chat.completions.create(**request_kwargs)
@@ -758,6 +762,11 @@ def _create_chained_client(config: AIConfig) -> ChainedAIClient:
                         config.disable_thinking
                         if link.disable_thinking is None
                         else link.disable_thinking
+                    ),
+                    enable_thinking=(
+                        config.enable_thinking
+                        if link.enable_thinking is None
+                        else link.enable_thinking
                     ),
                     throttle_sec=config.throttle_sec,
                     analysis_concurrency=config.analysis_concurrency,
