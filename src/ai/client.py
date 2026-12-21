@@ -1,5 +1,6 @@
 """AI client abstraction supporting multiple providers."""
 
+import asyncio
 import os
 import re
 from abc import ABC, abstractmethod
@@ -626,10 +627,21 @@ class ChainedAIClient(AIClient):
         configs: List[AIConfig],
         clients: Optional[List[AIClient]] = None,
         client_factory: Optional[Any] = None,
+        link_limits: Optional[List[Optional[int]]] = None,
     ):
         self.configs = configs
         self._client_factory = client_factory or _create_single_client
         self._client_cache: Dict[int, AIClient] = {}
+        # Per-link concurrency caps (2026-12-21): the Zhipu free GLM-4.7-Flash
+        # tier allows only ONE concurrent request while the analyzer runs three
+        # workers. Cap that link alone, so the primary is not slowed down.
+        limits = list(link_limits or [])
+        self._link_limits: List[Optional[asyncio.Semaphore]] = [
+            asyncio.Semaphore(limits[i])
+            if i < len(limits) and limits[i] and limits[i] > 0
+            else None
+            for i in range(len(configs))
+        ]
         # Allow tests to inject pre-built clients directly
         if clients is not None:
             for idx, client in enumerate(clients):
@@ -651,7 +663,12 @@ class ChainedAIClient(AIClient):
         for i in range(len(self.configs)):
             try:
                 client = self._get_client(i)
-                result = await client.complete(system, user, temperature, max_tokens)
+                limit = self._link_limits[i]
+                if limit is None:
+                    result = await client.complete(system, user, temperature, max_tokens)
+                else:
+                    async with limit:
+                        result = await client.complete(system, user, temperature, max_tokens)
                 if not result or not result.strip():
                     raise ValueError("Empty response from provider")
                 return result
@@ -695,6 +712,18 @@ class ChainedAIClient(AIClient):
         # and a bare timeout used to abort the item instead of moving on.
         if "timeout" in msg or "timed out" in msg:
             return True
+        # 2026-12-20: an upstream outage was wrapped as HTTP 400 "Provider
+        # returned error" whose detail read "DEGRADED function cannot be
+        # invoked" (provider Nvidia). The chain aborted at the first link and
+        # never tried the next one -- 247/260 items lost analysis that day.
+        # A retired/unavailable model id answers 404 "does not exist" too.
+        if "degraded function cannot be invoked" in msg:
+            return True
+        if "provider returned error" in msg:
+            return True
+        if ("does not exist" in msg or "error code: 404" in msg
+                or "currently unavailable" in msg):
+            return True
         return False
 
 
@@ -725,7 +754,11 @@ def _create_chained_client(config: AIConfig) -> ChainedAIClient:
                     allow_missing_key=link.allow_missing_key,
                     temperature=config.temperature,
                     max_tokens=config.max_tokens,
-                    disable_thinking=config.disable_thinking,
+                    disable_thinking=(
+                        config.disable_thinking
+                        if link.disable_thinking is None
+                        else link.disable_thinking
+                    ),
                     throttle_sec=config.throttle_sec,
                     analysis_concurrency=config.analysis_concurrency,
                     enrichment_concurrency=config.enrichment_concurrency,
@@ -742,7 +775,10 @@ def _create_chained_client(config: AIConfig) -> ChainedAIClient:
                     ),
                 )
             )
-        return ChainedAIClient(chain_configs)
+        return ChainedAIClient(
+            chain_configs,
+            link_limits=[link.max_concurrency for link in config.chain],
+        )
 
     provider_chain = config.provider_chain or ""
     provider_names = [p.strip() for p in provider_chain.split(",") if p.strip()]
