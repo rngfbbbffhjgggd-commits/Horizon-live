@@ -1,0 +1,62 @@
+name: probe-modelscope
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: ModelScope catalogue + chat probe
+        env:
+          MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request, urllib.error
+
+          key = os.environ.get("MODELSCOPE_API_KEY", "")
+          print("MODELSCOPE key present:", bool(key), "length", len(key), "ms- prefix:", key.startswith("ms-"))
+
+          def call(url, payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
+              req = urllib.request.Request(url, data=data, headers=headers)
+              try:
+                  r = urllib.request.urlopen(req, timeout=120)
+                  return r.status, r.read().decode()
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode()
+              except Exception as e:
+                  return -1, type(e).__name__ + ": " + str(e)
+
+          st, body = call("https://api-inference.modelscope.cn/v1/models")
+          print("models status:", st, "bytes", len(body))
+          ids = []
+          if st == 200:
+              j = json.loads(body)
+              data = j.get("data", [])
+              print("model count:", len(data))
+              ids = [m.get("id") for m in data]
+              for i in ids[:250]:
+                  print("MODEL", i)
+          else:
+              print("models body:", body[:500])
+
+          picks = []
+          for kw in ("deepseek", "glm", "qwen3", "qwen", "kimi", "minimax"):
+              for i in ids:
+                  if kw in i.lower() and i not in picks:
+                      picks.append(i)
+              if len(picks) >= 4:
+                  break
+          print("picks:", picks[:6])
+
+          for model in picks[:4]:
+              payload = {"model": model,
+                         "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\":true}"}],
+                         "max_tokens": 64, "temperature": 0.3,
+                         "response_format": {"type": "json_object"}}
+              s, b = call("https://api-inference.modelscope.cn/v1/chat/completions", payload)
+              print("CHAT", model, "->", s, b[:350].replace("\n", " "))
+          PY
