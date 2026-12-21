@@ -153,6 +153,13 @@ class AILinkConfig(BaseModel):
     # Endpoint answers without any key (e.g. a public free gateway). Without
     # this the chain would hard-fail on a link whose key is simply not set yet.
     allow_missing_key: bool = False
+    # 2026-12-21: optional per-link knobs used by ChainedAIClient.
+    # max_concurrency caps simultaneous requests on THIS link only (the Zhipu
+    # free GLM-4.7-Flash tier allows 1 concurrent request while the analyzer
+    # runs 3 workers); disable_thinking turns off GLM-4.7's default thinking
+    # pass on that link so it does not eat the answer's token budget.
+    max_concurrency: Optional[int] = None
+    disable_thinking: Optional[bool] = None
 
 
 class AIConfig(BaseModel):
