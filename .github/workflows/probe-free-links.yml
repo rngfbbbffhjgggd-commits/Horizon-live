@@ -1,0 +1,66 @@
+name: probe-free-links
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.11.26"
+      - name: install deps
+        run: uv sync
+      - name: zhipu direct probe (status only)
+        env:
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+        run: |
+          uv run python - <<'PY'
+          import json, os, urllib.request, urllib.error
+          key = os.environ.get("ZHIPU_API_KEY", "")
+          print("ZHIPU key present:", bool(key), "length", len(key))
+          payload = {"model": "glm-4.7-flash",
+                     "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\":true}"}],
+                     "max_tokens": 64, "temperature": 0,
+                     "thinking": {"type": "disabled"}}
+          req = urllib.request.Request("https://open.bigmodel.cn/api/paas/v4/chat/completions",
+                                       data=json.dumps(payload).encode(),
+                                       headers={"Content-Type": "application/json",
+                                                "Authorization": "Bearer " + key})
+          try:
+              r = urllib.request.urlopen(req, timeout=90)
+              b = r.read().decode()
+              print("zhipu status:", r.status)
+              print("zhipu body:", b[:400])
+          except urllib.error.HTTPError as e:
+              print("zhipu HTTPError:", e.code, e.read().decode()[:400])
+          except Exception as e:
+              print("zhipu ERR:", type(e).__name__, e)
+          PY
+      - name: chain completeness probe
+        env:
+          ZHIPU_API_KEY: ${{ secrets.ZHIPU_API_KEY }}
+          KILO_API_KEY: ${{ secrets.KILO_API_KEY }}
+          DEEPSEEK_API_KEY: ${{ secrets.DEEPSEEK_API_KEY }}
+        run: |
+          uv run python - <<'PY'
+          import asyncio, json
+          from src.models import AIConfig
+          from src.ai.client import create_ai_client
+
+          d = json.load(open("data/config.github.json", encoding="utf-8"))
+          cfg = AIConfig(**d["ai"])
+          client = create_ai_client(cfg)
+          print("chain models:", [c.model for c in client.configs])
+          print("limits:", [getattr(s, "_value", None) for s in client._link_limits])
+
+          async def main():
+              out = await client.complete(system="You reply with JSON only.",
+                                          user='Return exactly {"ok":true}.')
+              print("RESULT:", out[:300])
+
+          asyncio.run(main())
+          PY
