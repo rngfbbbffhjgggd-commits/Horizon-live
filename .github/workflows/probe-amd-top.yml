@@ -1,0 +1,65 @@
+name: probe-amd-top
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: AMD top-model quality flag probe
+        env:
+          AMD_API_KEY: ${{ secrets.AMD_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request, urllib.error
+
+          key = os.environ.get("AMD_API_KEY", "")
+          base = "https://developer.amd.com.cn/radeon/api/v1"
+
+          def call(payload):
+              data = json.dumps(payload).encode()
+              req = urllib.request.Request(base + "/chat/completions", data=data,
+                                           headers={"Content-Type": "application/json",
+                                                    "Authorization": "Bearer " + key})
+              t0 = time.time()
+              try:
+                  r = urllib.request.urlopen(req, timeout=180)
+                  return r.status, r.read().decode(), time.time() - t0
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode(), time.time() - t0
+              except Exception as e:
+                  return -1, type(e).__name__ + ": " + str(e), time.time() - t0
+
+          tests = [
+              ("GLM-5.3-Flash", {}),
+              ("GLM-5.3-Flash", {"thinking": {"type": "disabled"}}),
+              ("GLM-5.3-Flash", {"enable_thinking": False}),
+              ("DeepSeek-V4.1-Flash", {}),
+              ("DeepSeek-V4.1-Flash", {"thinking": {"type": "disabled"}}),
+              ("Qwen4-35B-A3B", {}),
+              ("Qwen3.8-27B", {"thinking": {"type": "disabled"}}),
+          ]
+          for model, extra in tests:
+              payload = {"model": model,
+                         "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\":true}"}],
+                         "max_tokens": 128, "temperature": 0.3,
+                         "response_format": {"type": "json_object"}}
+              payload.update(extra)
+              st, bb, secs = call(payload)
+              label = model + " " + (json.dumps(extra) if extra else "{}")
+              try:
+                  jj = json.loads(bb)
+                  ch = jj["choices"][0]
+                  msg = ch.get("message") or {}
+                  u = jj.get("usage") or {}
+                  print("TEST", label, "->", st, "sec", round(secs, 1),
+                        "| content:", repr(msg.get("content"))[:160],
+                        "| reasoning_len:", len(str(msg.get("reasoning") or msg.get("reasoning_content") or "")),
+                        "| reasoning_tokens:", u.get("reasoning_tokens"),
+                        "| completion_tokens:", u.get("completion_tokens"),
+                        "| cost:", u.get("cost"))
+              except Exception:
+                  print("TEST", label, "->", st, "sec", round(secs, 1), bb[:300].replace("\n", " "))
+          PY
