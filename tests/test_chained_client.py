@@ -141,6 +141,16 @@ def test_should_fallback_detects_retryable_errors():
     assert ChainedAIClient._should_fallback(Exception("503 service unavailable")) is True
     assert ChainedAIClient._should_fallback(Exception("Empty response from provider")) is True
     assert ChainedAIClient._should_fallback(Exception("some random error")) is False
+    # 2026-12-20: an upstream outage wrapped as HTTP 400 must fall through.
+    assert ChainedAIClient._should_fallback(Exception(
+        "Error code: 400 - Provider returned error: DEGRADED function cannot be invoked"
+    )) is True
+    assert ChainedAIClient._should_fallback(Exception(
+        "Error code: 404 - the requested model does not exist"
+    )) is True
+    assert ChainedAIClient._should_fallback(Exception(
+        "Error code: 404 - The requested model is currently unavailable."
+    )) is True
 
 
 def test_lazy_initialization():
@@ -269,3 +279,52 @@ def test_create_chained_client_rejects_unknown_provider():
     )
     with pytest.raises(ValueError, match="Unsupported AI provider in chain"):
         _create_chained_client(config)
+
+
+def test_link_limit_serialises_calls_on_that_link():
+    """link_limits=[1] keeps the Zhipu link at one in-flight call (free tier)."""
+
+    class _TimedClient:
+        def __init__(self):
+            self.active = 0
+            self.max_active = 0
+            self.calls = 0
+
+        async def complete(self, system, user, temperature=None, max_tokens=None):
+            self.active += 1
+            self.max_active = max(self.max_active, self.active)
+            self.calls += 1
+            await asyncio.sleep(0.02)
+            self.active -= 1
+            return "ok"
+
+    c1 = _TimedClient()
+    cfg1 = _make_config(AIProvider.OPENAI)
+    chained = ChainedAIClient([cfg1], clients=[c1], link_limits=[1])
+
+    async def go():
+        await asyncio.gather(*(chained.complete("s", "u") for _ in range(4)))
+
+    asyncio.run(go())
+    assert c1.calls == 4
+    assert c1.max_active == 1
+
+
+def test_chain_link_disable_thinking_and_limit_are_wired():
+    """A link can override disable_thinking and carry its own concurrency cap."""
+    config = AIConfig(
+        provider=AIProvider.OPENAI,
+        model="m1",
+        api_key_env="K1",
+        chain=[{
+            "provider": "openai",
+            "model": "glm-4.7-flash",
+            "base_url": "https://open.bigmodel.cn/api/paas/v4",
+            "api_key_env": "ZHIPU_API_KEY",
+            "disable_thinking": True,
+            "max_concurrency": 1,
+        }],
+    )
+    chained = _create_chained_client(config)
+    assert chained.configs[0].disable_thinking is True
+    assert chained._link_limits[0] is not None
