@@ -6,9 +6,9 @@ on:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: ModelScope chat probe after email verification
+      - name: ModelScope response-shape probe for the 200 models
         env:
           MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY }}
         run: |
@@ -16,48 +16,41 @@ jobs:
           import json, os, urllib.request, urllib.error
 
           key = os.environ.get("MODELSCOPE_API_KEY", "")
-          print("key present:", bool(key), "length", len(key))
 
-          def call(url, payload=None):
-              data = None if payload is None else json.dumps(payload).encode()
-              headers = {"Content-Type": "application/json", "Authorization": "Bearer " + key}
-              req = urllib.request.Request(url, data=data, headers=headers)
-              try:
-                  r = urllib.request.urlopen(req, timeout=150)
-                  return r.status, r.read().decode()
-              except urllib.error.HTTPError as e:
-                  return e.code, e.read().decode()
-              except Exception as e:
-                  return -1, type(e).__name__ + ": " + str(e)
-
-          candidates = [
-              "Qwen/Qwen3.5-122B-A10B",
-              "Qwen/Qwen3.5-397B-A17B",
-              "Qwen/Qwen3.5-27B",
-              "Qwen/Qwen3.8-27B",
-              "Qwen/Qwen3.8-Flash-Next",
-              "Qwen/Qwen4-35B-A3B",
-              "ZhipuAI/GLM-4.7-Flash",
-              "ZhipuAI/GLM-5.2",
-              "MiniMax/MiniMax-M3",
-              "moonshotai/Kimi-K3.1-Pro",
-              "stepfun-ai/Step-3.5-Flash",
-              "stepfun-ai/Step-3.7-Flash",
-              "nex-agi/Nex-N2.5-Pro",
-              "Shanghai_AI_Laboratory/Intern-S1",
-              "meituan-longcat/LongCat-Flash-Lite",
-              "XingChen-AGI/Xing4.1-Preview",
-          ]
-          ok_models = []
-          for model in candidates:
+          def call(model, extra):
               payload = {"model": model,
                          "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\":true}"}],
-                         "max_tokens": 64, "temperature": 0.3,
-                         "response_format": {"type": "json_object"}}
-              s, b = call("https://api-inference.modelscope.cn/v1/chat/completions", payload)
-              short = b[:260].replace("\n", " ")
-              print("CHAT", model, "->", s, short)
-              if s == 200:
-                  ok_models.append(model)
-          print("OK_MODELS:", ok_models)
+                         "max_tokens": 64, "temperature": 0.3}
+              payload.update(extra)
+              data = json.dumps(payload).encode()
+              req = urllib.request.Request("https://api-inference.modelscope.cn/v1/chat/completions", data=data,
+                                           headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
+              try:
+                  r = urllib.request.urlopen(req, timeout=150)
+                  return r.status, r.headers.get("content-type"), r.read().decode()
+              except urllib.error.HTTPError as e:
+                  return e.code, "", e.read().decode()
+
+          for model, extra in [
+              ("Qwen/Qwen3.8-Flash-Next", {"response_format": {"type": "json_object"}}),
+              ("Qwen/Qwen3.8-Flash-Next", {"response_format": {"type": "json_object"}, "stream": False}),
+              ("Qwen/Qwen3.8-Flash-Next", {}),
+          ]:
+              s, ct, b = call(model, extra)
+              print("=" * 20, model, extra)
+              print("status", s, "content-type", ct, "len", len(b))
+              print("HEAD:", b[:700].replace("\n", " "))
+              print("TAIL:", b[-500:].replace("\n", " "))
+              try:
+                  j = json.loads(b)
+                  print("top keys:", list(j.keys()))
+                  print("choice keys:", list(j["choices"][0].keys()))
+                  print("has message:", "message" in j["choices"][0], "has delta:", "delta" in j["choices"][0])
+                  if "message" in j["choices"][0]:
+                      print("message keys:", list(j["choices"][0]["message"].keys()))
+                      print("content:", repr(j["choices"][0]["message"].get("content"))[:300])
+                  print("usage:", j.get("usage"))
+              except Exception as e:
+                  print("JSON parse error:", type(e).__name__, e)
+                  print("first line:", b.splitlines()[0][:400] if b.splitlines() else "")
           PY
