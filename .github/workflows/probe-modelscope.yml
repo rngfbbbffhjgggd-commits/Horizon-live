@@ -8,7 +8,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: ModelScope response-shape probe for the 200 models
+      - name: ModelScope thinking-disable parameter probe
         env:
           MODELSCOPE_API_KEY: ${{ secrets.MODELSCOPE_API_KEY }}
         run: |
@@ -17,40 +17,36 @@ jobs:
 
           key = os.environ.get("MODELSCOPE_API_KEY", "")
 
-          def call(model, extra):
-              payload = {"model": model,
+          def call(extra):
+              payload = {"model": "Qwen/Qwen3.8-Flash-Next",
                          "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\":true}"}],
-                         "max_tokens": 64, "temperature": 0.3}
+                         "max_tokens": 64, "temperature": 0.3,
+                         "response_format": {"type": "json_object"}}
               payload.update(extra)
               data = json.dumps(payload).encode()
               req = urllib.request.Request("https://api-inference.modelscope.cn/v1/chat/completions", data=data,
                                            headers={"Content-Type": "application/json", "Authorization": "Bearer " + key})
               try:
                   r = urllib.request.urlopen(req, timeout=150)
-                  return r.status, r.headers.get("content-type"), r.read().decode()
+                  return r.status, r.read().decode()
               except urllib.error.HTTPError as e:
-                  return e.code, "", e.read().decode()
+                  return e.code, e.read().decode()
 
-          for model, extra in [
-              ("Qwen/Qwen3.8-Flash-Next", {"response_format": {"type": "json_object"}}),
-              ("Qwen/Qwen3.8-Flash-Next", {"response_format": {"type": "json_object"}, "stream": False}),
-              ("Qwen/Qwen3.8-Flash-Next", {}),
+          for label, extra in [
+              ("baseline", {}),
+              ("enable_thinking false", {"enable_thinking": False}),
+              ("thinking disabled", {"thinking": {"type": "disabled"}}),
+              ("both", {"enable_thinking": False, "thinking": {"type": "disabled"}}),
           ]:
-              s, ct, b = call(model, extra)
-              print("=" * 20, model, extra)
-              print("status", s, "content-type", ct, "len", len(b))
-              print("HEAD:", b[:700].replace("\n", " "))
-              print("TAIL:", b[-500:].replace("\n", " "))
+              s, b = call(extra)
               try:
                   j = json.loads(b)
-                  print("top keys:", list(j.keys()))
-                  print("choice keys:", list(j["choices"][0].keys()))
-                  print("has message:", "message" in j["choices"][0], "has delta:", "delta" in j["choices"][0])
-                  if "message" in j["choices"][0]:
-                      print("message keys:", list(j["choices"][0]["message"].keys()))
-                      print("content:", repr(j["choices"][0]["message"].get("content"))[:300])
-                  print("usage:", j.get("usage"))
-              except Exception as e:
-                  print("JSON parse error:", type(e).__name__, e)
-                  print("first line:", b.splitlines()[0][:400] if b.splitlines() else "")
+                  ch = j["choices"][0]
+                  msg = ch.get("message") or {}
+                  print("PARAM", label, "->", s,
+                        "| content:", repr(msg.get("content"))[:120],
+                        "| reasoning_len:", len(msg.get("reasoning_content") or ""),
+                        "| usage:", j.get("usage", {}).get("completion_tokens_details", {}))
+              except Exception:
+                  print("PARAM", label, "->", s, b[:300].replace("\n", " "))
           PY
