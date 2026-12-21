@@ -328,3 +328,22 @@ def test_chain_link_disable_thinking_and_limit_are_wired():
     chained = _create_chained_client(config)
     assert chained.configs[0].disable_thinking is True
     assert chained._link_limits[0] is not None
+
+
+def test_chain_link_enable_thinking_is_wired():
+    """A link can ask for thinking: enabled (AMD DeepSeek-V4.1-Flash)."""
+    config = AIConfig(
+        provider=AIProvider.OPENAI,
+        model="m1",
+        api_key_env="K1",
+        chain=[{
+            "provider": "openai",
+            "model": "DeepSeek-V4.1-Flash",
+            "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+            "api_key_env": "AMD_API_KEY",
+            "enable_thinking": True,
+        }],
+    )
+    chained = _create_chained_client(config)
+    assert chained.configs[0].enable_thinking is True
+    assert chained.configs[0].disable_thinking is False
