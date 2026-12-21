@@ -32,6 +32,50 @@
     "chain": [
       {
         "provider": "openai",
+        "model": "DeepSeek-V4.1-Flash",
+        "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+        "api_key_env": "AMD_API_KEY",
+        "enable_thinking": true
+      },
+      {
+        "provider": "openai",
+        "model": "GLM-5.3-Flash",
+        "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+        "api_key_env": "AMD_API_KEY"
+      },
+      {
+        "provider": "openai",
+        "model": "Qwen/Qwen3.8-Flash-Next",
+        "base_url": "https://api-inference.modelscope.cn/v1",
+        "api_key_env": "MODELSCOPE_API_KEY"
+      },
+      {
+        "provider": "openai",
+        "model": "doubao-seed-evolving",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "api_key_env": "ARK_API_KEY"
+      },
+      {
+        "provider": "openai",
+        "model": "Qwen/Qwen4-35B-A3B",
+        "base_url": "https://api-inference.modelscope.cn/v1",
+        "api_key_env": "MODELSCOPE_API_KEY"
+      },
+      {
+        "provider": "openai",
+        "model": "Qwen/Qwen3.8-27B",
+        "base_url": "https://api-inference.modelscope.cn/v1",
+        "api_key_env": "MODELSCOPE_API_KEY"
+      },
+      {
+        "provider": "openai",
+        "model": "DeepSeek-V4-Flash",
+        "base_url": "https://developer.amd.com.cn/radeon/api/v1",
+        "api_key_env": "AMD_API_KEY",
+        "enable_thinking": true
+      },
+      {
+        "provider": "openai",
         "model": "nvidia/nemotron-3-ultra-550b-a55b:free",
         "base_url": "https://api.kilo.ai/api/gateway",
         "api_key_env": "KILO_API_KEY",
@@ -42,28 +86,7 @@
         "model": "glm-4.7-flash",
         "base_url": "https://open.bigmodel.cn/api/paas/v4",
         "api_key_env": "ZHIPU_API_KEY",
-        "disable_thinking": true,
         "max_concurrency": 1
-      },
-      {
-        "provider": "openai",
-        "model": "doubao-seed-evolving",
-        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
-        "api_key_env": "ARK_API_KEY",
-        "disable_thinking": true
-      },
-      {
-        "provider": "openai",
-        "model": "Qwen/Qwen3.8-Flash-Next",
-        "base_url": "https://api-inference.modelscope.cn/v1",
-        "api_key_env": "MODELSCOPE_API_KEY",
-        "disable_thinking": true
-      },
-      {
-        "provider": "openai",
-        "model": "DeepSeek-V4-Flash",
-        "base_url": "https://developer.amd.com.cn/radeon/api/v1",
-        "api_key_env": "AMD_API_KEY"
       },
       {
         "provider": "openai",
