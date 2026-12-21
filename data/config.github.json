@@ -47,6 +47,13 @@
       },
       {
         "provider": "openai",
+        "model": "doubao-seed-evolving",
+        "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+        "api_key_env": "ARK_API_KEY",
+        "disable_thinking": true
+      },
+      {
+        "provider": "openai",
         "model": "nvidia/nemotron-3.5-super-vl:free",
         "base_url": "https://api.kilo.ai/api/gateway",
         "api_key_env": "KILO_ANON_KEY",
