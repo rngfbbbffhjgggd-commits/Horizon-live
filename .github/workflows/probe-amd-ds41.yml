@@ -1,0 +1,59 @@
+name: probe-amd-ds41
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: DeepSeek-V4.1-Flash reasoning enable probe
+        env:
+          AMD_API_KEY: ${{ secrets.AMD_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request, urllib.error
+
+          key = os.environ.get("AMD_API_KEY", "")
+          url = "https://developer.amd.com.cn/radeon/api/v1/chat/completions"
+
+          def call(extra):
+              payload = {"model": "DeepSeek-V4.1-Flash",
+                         "messages": [{"role": "user", "content": "Reply with JSON only: {\"ok\":true}"}],
+                         "max_tokens": 256, "temperature": 0.3,
+                         "response_format": {"type": "json_object"}}
+              payload.update(extra)
+              req = urllib.request.Request(url, data=json.dumps(payload).encode(),
+                                           headers={"Content-Type": "application/json",
+                                                    "Authorization": "Bearer " + key})
+              t0 = time.time()
+              try:
+                  r = urllib.request.urlopen(req, timeout=180)
+                  return r.status, r.read().decode(), time.time() - t0
+              except urllib.error.HTTPError as e:
+                  return e.code, e.read().decode(), time.time() - t0
+              except Exception as e:
+                  return -1, type(e).__name__ + ": " + str(e), time.time() - t0
+
+          for label, extra in [
+              ("baseline", {}),
+              ("thinking enabled", {"thinking": {"type": "enabled"}}),
+              ("enable_thinking true", {"enable_thinking": True}),
+              ("reasoning_effort high", {"reasoning_effort": "high"}),
+              ("reasoning_effort max", {"reasoning_effort": "max"}),
+          ]:
+              st, bb, secs = call(extra)
+              try:
+                  jj = json.loads(bb)
+                  ch = jj["choices"][0]
+                  msg = ch.get("message") or {}
+                  u = jj.get("usage") or {}
+                  print("TEST", label, "->", st, "sec", round(secs, 1),
+                        "| reasoning_len:", len(str(msg.get("reasoning_content") or msg.get("reasoning") or "")),
+                        "| reasoning_tokens:", u.get("reasoning_tokens"),
+                        "| completion_tokens:", u.get("completion_tokens"),
+                        "| content:", repr(msg.get("content"))[:120])
+              except Exception:
+                  print("TEST", label, "->", st, "sec", round(secs, 1), bb[:300].replace("\n", " "))
+          PY
