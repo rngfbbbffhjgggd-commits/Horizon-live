@@ -1481,8 +1481,10 @@ class HorizonOrchestrator:
                 if 0 <= idx < len(batch):
                     drop_indices.add(offset + idx)
                     if log:
+                        reason = entry.get("reason", "") if isinstance(entry, dict) else ""
                         self.console.print(
-                            f"   [dim]cross-day dup: drop {str(batch[idx].title)[:80]}[/dim]"
+                            f"   [dim]cross-day dup: drop {str(batch[idx].title)[:80]}"
+                            f"{(' — ' + str(reason)[:120]) if reason else ''}[/dim]"
                         )
 
         if log and drop_indices:
