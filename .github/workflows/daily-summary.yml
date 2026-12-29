@@ -83,6 +83,19 @@ jobs:
             echo "no digest for $DATE and no run in progress - continuing"
           fi
 
+      # 2026-12-29: cross-day dedup history. The published digests live on
+      # gh-pages, not main, so check that branch out into history/ and point
+      # HORIZON_HISTORY_DIR at its _posts. The orchestrator then drops items
+      # that repeat one of the last 7 days' stories. A full gh-pages checkout
+      # is only ~20 MB; it is skipped when the guard sets SKIP.
+      - name: Checkout recent digest history
+        if: ${{ env.SKIP != 'true' }}
+        uses: actions/checkout@v6
+        with:
+          ref: gh-pages
+          path: history
+          fetch-depth: 1
+
       - name: Set up Python
         if: ${{ env.SKIP != 'true' }}
         uses: actions/setup-python@v5
@@ -194,6 +207,9 @@ jobs:
           # read by src/ai/analyzer.py and src/orchestrator.py.
           HORIZON_ANALYSIS_BATCH: "1"
           HORIZON_MAX_ANALYSIS_ITEMS: "260"
+          # 2026-12-29: cross-day dedup against the last 7 days of published digests.
+          HORIZON_HISTORY_DIR: "history/_posts"
+          HORIZON_HISTORY_DEDUP_DAYS: "7"
           APIFY_TOKEN: ${{ secrets.APIFY_TOKEN }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
