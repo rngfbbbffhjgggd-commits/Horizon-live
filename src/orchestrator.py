@@ -1,10 +1,12 @@
 """Main orchestrator coordinating the entire workflow."""
 
 import asyncio
+import html
 import os
 import re
 from collections import defaultdict
 from dataclasses import dataclass, field
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 from typing import Dict, List, Literal, Optional
 from urllib.parse import unquote_plus, urlsplit
@@ -345,6 +347,81 @@ def _deduplication_url_key(url: str) -> tuple[str, str, str, str, Optional[int],
         path,
         "&".join(query_parts),
     )
+
+
+
+# ---- cross-day (history) deduplication (2026-12-29) -----------------------
+# The daily pipeline used to deduplicate only within the current batch, so a
+# story could be reprinted for several consecutive days (e.g. the BBC chip-
+# export piece appeared on 12-27/28/29, the Xinjiang MERS story on 24/25/26).
+# We now compare today's candidates with the last N published digests.
+_HISTORY_LOOKBACK_DAYS = 7
+_HISTORY_FILENAME_RE = re.compile(r"^(\d{4}-\d{2}-\d{2})-summary-zh\.md$")
+_HISTORY_HEADING_RE = re.compile(
+    r"^##\s+\[(?P<title>.+?)\]\((?P<url>https?://[^)\s]+)\)\s+⭐️\s+[\d.]+/10\s*$",
+    re.MULTILINE,
+)
+
+
+@dataclass(frozen=True)
+class PublishedDigestItem:
+    """A story already published in an earlier daily digest."""
+
+    date: str
+    title: str
+    url: str
+
+
+def parse_published_digest(markdown: str, date: str) -> List[PublishedDigestItem]:
+    """Extract the article headings from a published digest markdown file."""
+    out: List[PublishedDigestItem] = []
+    for match in _HISTORY_HEADING_RE.finditer(markdown or ""):
+        out.append(
+            PublishedDigestItem(
+                date=date,
+                title=html.unescape(match.group("title")).strip(),
+                url=html.unescape(match.group("url")).strip(),
+            )
+        )
+    return out
+
+
+def load_recent_published_digests(
+    directory: "str | os.PathLike[str]",
+    today: str,
+    lookback_days: int = _HISTORY_LOOKBACK_DAYS,
+) -> List[PublishedDigestItem]:
+    """Load items from the last ``lookback_days`` digests before ``today``.
+
+    ``today`` is the Beijing date (YYYY-MM-DD) of the digest being built; a
+    file with that date is deliberately ignored so a forced re-run does not
+    dedupe the whole edition against itself.
+    """
+    root = Path(directory)
+    if not root.is_dir():
+        return []
+    try:
+        cutoff = (
+            datetime.strptime(today, "%Y-%m-%d") - timedelta(days=lookback_days)
+        ).date()
+    except ValueError:
+        return []
+    files = []
+    for path in root.glob("*-summary-zh.md"):
+        match = _HISTORY_FILENAME_RE.match(path.name)
+        if not match:
+            continue
+        day = match.group(1)
+        if cutoff.isoformat() <= day < today:
+            files.append((day, path))
+    entries: List[PublishedDigestItem] = []
+    for day, path in sorted(files):
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        entries.extend(parse_published_digest(text, day))
+    return entries
 
 
 @dataclass
@@ -1274,6 +1351,149 @@ class HorizonOrchestrator:
                 )
 
         return working
+
+    def _load_history_for_cross_day_dedup(self) -> List[PublishedDigestItem]:
+        """Load recently published digests (HORIZON_HISTORY_DIR, optional)."""
+        history_dir = (os.getenv("HORIZON_HISTORY_DIR") or "").strip()
+        if not history_dir:
+            return []
+        today = (datetime.now(timezone.utc) + timedelta(hours=8)).strftime("%Y-%m-%d")
+        try:
+            lookback = int(
+                os.getenv("HORIZON_HISTORY_DEDUP_DAYS", "") or _HISTORY_LOOKBACK_DAYS
+            )
+        except ValueError:
+            lookback = _HISTORY_LOOKBACK_DAYS
+        return load_recent_published_digests(history_dir, today, lookback)
+
+    def filter_history_url_duplicates(
+        self,
+        items: List[ContentItem],
+        history: List[PublishedDigestItem],
+        *,
+        log: bool = True,
+    ) -> List[ContentItem]:
+        """Drop candidates whose URL was already published in a recent digest.
+
+        ``_deduplication_url_key`` ignores fragments (e.g. the BBC links carry
+        #0/#1/#3 anchors that differ per day) and common tracking parameters.
+        """
+        if not history:
+            return items
+        seen: Dict[tuple, PublishedDigestItem] = {}
+        for previous in history:
+            seen.setdefault(_deduplication_url_key(str(previous.url)), previous)
+        kept: List[ContentItem] = []
+        dropped = 0
+        for item in items:
+            hit = seen.get(_deduplication_url_key(str(item.url)))
+            if hit is None:
+                kept.append(item)
+                continue
+            dropped += 1
+            if log:
+                self.console.print(
+                    f"   [dim]cross-day url dup: {str(item.title)[:80]} "
+                    f"(already published {hit.date})[/dim]"
+                )
+        if log and dropped:
+            self.console.print(
+                f"🕰️ Cross-day URL dedup: dropped {dropped} item(s) already "
+                f"published in recent digests\n"
+            )
+        return kept
+
+    async def merge_history_duplicates(
+        self,
+        items: List[ContentItem],
+        history: List[PublishedDigestItem],
+        *,
+        log: bool = True,
+    ) -> List[ContentItem]:
+        """AI-compare today's candidates against stories from earlier digests.
+
+        Complements the URL pass for the same event reported by a different
+        outlet / URL (e.g. "工业企业利润" via three sites on 12-28 and 12-29).
+        Failures never drop items: the batch is left unchanged and a warning is
+        logged. This only removes candidates; it never merges their content.
+        """
+        if not items or not history:
+            return items
+
+        from .ai.prompts import HISTORY_DEDUP_SYSTEM, HISTORY_DEDUP_USER
+        from .ai.utils import parse_json_response
+
+        ai_client = create_ai_client(self.config.ai)
+
+        history_text = "\n".join(
+            f"[{i}] {h.date} | {h.title}" for i, h in enumerate(history)
+        )
+
+        def _format_candidates(batch: List[ContentItem]) -> str:
+            lines = []
+            for i, item in enumerate(batch):
+                summary = (item.ai_summary or "").replace("\n", " ").strip()
+                tags = ", ".join(item.ai_tags) if item.ai_tags else "—"
+                lines.append(
+                    f"[{i}] {item.title}\n    Summary: {summary or '—'}\n    Tags: {tags}"
+                )
+            return "\n\n".join(lines)
+
+        batch_size = 40
+        drop_indices: set[int] = set()
+        for offset in range(0, len(items), batch_size):
+            batch = items[offset:offset + batch_size]
+            parsed = None
+            for attempt in range(2):
+                try:
+                    response = await ai_client.complete(
+                        system=HISTORY_DEDUP_SYSTEM,
+                        user=HISTORY_DEDUP_USER.format(
+                            history=history_text, items=_format_candidates(batch)
+                        ),
+                    )
+                    parsed = parse_json_response(response)
+                except Exception as exc:
+                    if log:
+                        self.console.print(
+                            f"[yellow]  cross-day dedup: AI call failed for batch "
+                            f"@{offset} ({exc}) (attempt {attempt + 1}/2)[/yellow]"
+                        )
+                    continue
+                if parsed is not None:
+                    break
+                if log:
+                    self.console.print(
+                        f"[yellow]  cross-day dedup: could not parse AI response "
+                        f"for batch @{offset} (attempt {attempt + 1}/2)[/yellow]"
+                    )
+            if parsed is None:
+                if log:
+                    self.console.print(
+                        f"[yellow]  cross-day dedup: skipping batch @{offset}[/yellow]"
+                    )
+                continue
+
+            for entry in parsed.get("duplicates", []):
+                idx = entry.get("candidate") if isinstance(entry, dict) else entry
+                if not isinstance(idx, int) or isinstance(idx, bool):
+                    continue
+                if 0 <= idx < len(batch):
+                    drop_indices.add(offset + idx)
+                    if log:
+                        self.console.print(
+                            f"   [dim]cross-day dup: drop {str(batch[idx].title)[:80]}[/dim]"
+                        )
+
+        if log and drop_indices:
+            self.console.print(
+                f"🕰️ Cross-day dedup: dropped {len(drop_indices)} item(s) repeating "
+                f"stories published in the last digest window\n"
+            )
+        if not drop_indices:
+            return items
+        return [it for i, it in enumerate(items) if i not in drop_indices]
+
     async def filter_items(
         self,
         items: List[ContentItem],
@@ -1315,6 +1535,16 @@ class HorizonOrchestrator:
 
         deduped_items = threshold_items
         if topic_dedup and deduped_items:
+            # 2026-12-29: cross-day dedup first. The previous editions live in
+            # HORIZON_HISTORY_DIR (gh-pages _posts checked out by the workflow).
+            history_entries = self._load_history_for_cross_day_dedup()
+            if history_entries:
+                deduped_items = self.filter_history_url_duplicates(
+                    deduped_items, history_entries, log=log
+                )
+                deduped_items = await self.merge_history_duplicates(
+                    deduped_items, history_entries, log=log
+                )
             # Deterministic title-similarity pass first: cheap, catches
             # near-duplicate headlines from different outlets without AI.
             title_removed = len(deduped_items)
