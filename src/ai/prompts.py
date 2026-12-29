@@ -38,6 +38,38 @@ Respond with valid JSON only:
 
 If there are no duplicates at all, return: {{"duplicates": []}}"""
 
+
+# 2026-12-29: cross-day dedup prompt. A candidate that repeats a story already
+# published in an earlier digest is dropped; wording/source/language may differ.
+HISTORY_DEDUP_SYSTEM = TOPIC_DEDUP_SYSTEM + """
+
+You are now also given stories that were ALREADY PUBLISHED on previous days. Your job is to find today's candidate items that repeat one of those previously published stories.
+
+Rules for comparing against previous days:
+- Mark a candidate as a repeat when its underlying real-world event, announcement, situation, or ongoing development is the same as a previously published story — even if the source, wording, language, angle, or headline differs.
+- Reactions, background explainers, minor updates, and follow-ups about an already-published story are repeats too.
+- Do NOT flag a candidate that merely shares a broad topic, a country, or a named entity with an earlier story but describes a DIFFERENT event. Be conservative: only flag clear repeats.
+- Today's candidates are already sorted by importance score (highest first).
+"""
+
+HISTORY_DEDUP_USER = """Stories ALREADY PUBLISHED on previous days (published_id | date | title):
+{history}
+
+Today's candidate items (candidate_index | title / summary / tags):
+{items}
+
+Compare each candidate with the previously published stories. Identify candidates that repeat a story that was already published.
+
+Respond with valid JSON only:
+{{
+  "duplicates": [
+    {{"candidate": <candidate_index>, "published": [<published_id>, ...], "reason": "<brief reason in Simplified Chinese>"}}
+  ]
+}}
+
+If none of the candidates repeat a previously published story, return: {{"duplicates": []}}"""
+
+
 CONTENT_ANALYSIS_SYSTEM = """You are an expert news curator who evaluates content across a broad range of domains — world news, politics, finance, technology, science, and society.
 
 **STEP 1 — the news test. Do this BEFORE any scoring.** Decide whether the item is NEWS or an ARTICLE.
