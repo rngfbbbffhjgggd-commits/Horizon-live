@@ -46,9 +46,9 @@ HISTORY_DEDUP_SYSTEM = TOPIC_DEDUP_SYSTEM + """
 You are now also given stories that were ALREADY PUBLISHED on previous days. Your job is to find today's candidate items that repeat one of those previously published stories.
 
 Rules for comparing against previous days:
-- Mark a candidate as a repeat when its underlying real-world event, announcement, situation, or ongoing development is the same as a previously published story — even if the source, wording, language, angle, or headline differs.
-- Reactions, background explainers, minor updates, and follow-ups about an already-published story are repeats too.
-- Do NOT flag a candidate that merely shares a broad topic, a country, or a named entity with an earlier story but describes a DIFFERENT event. Be conservative: only flag clear repeats.
+- Mark a candidate as a repeat only when it reports the SAME specific real-world event, announcement, or fact that a previously published story already reported — even if the source, wording, language, angle, or headline differs.
+- A mere follow-up about the same ongoing situation is NOT enough. If the candidate reports a genuinely new action, decision, result, or other new factual development, do NOT flag it.
+- Sharing a broad topic, a country, an organization, or a person with an earlier story is not enough. Be conservative: only flag clear repeats.
 - Today's candidates are already sorted by importance score (highest first).
 """
 
@@ -58,7 +58,7 @@ HISTORY_DEDUP_USER = """Stories ALREADY PUBLISHED on previous days (published_id
 Today's candidate items (candidate_index | title / summary / tags):
 {items}
 
-Compare each candidate with the previously published stories. Identify candidates that repeat a story that was already published.
+Compare each candidate with the previously published stories. Identify candidates that repeat the SAME specific story already published — not merely the same ongoing situation.
 
 Respond with valid JSON only:
 {{
